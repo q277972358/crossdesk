@@ -85,6 +85,10 @@ GuiRuntime::~GuiRuntime() {
   RestoreHostDisplayResolutions(true);
 }
 
+void GuiRuntime::SetGroupFollowers(const std::vector<std::string>& followers) {
+  gallery_group_followers_ = followers;
+}
+
 void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   const bool mouse = action.type == ControlType::mouse;
   const bool mouse_move = mouse && action.m.flag == MouseFlag::move;
@@ -116,7 +120,18 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   if (mouse && !wheel) action.pointer_sequence = ++pointer_sequence_;
   auto message = wheel ? std::string{} : action.to_json();
   for (const auto& [id, props] : remote_sessions_) {
-    if ((!group && id != target_id) || !available(props)) continue;
+    if (!available(props)) continue;
+    if (group) {
+      // Restrict group input to the selected followers when a non-empty
+      // selection exists; otherwise fall back to broadcast (legacy).
+      if (!gallery_group_followers_.empty() &&
+          std::find(gallery_group_followers_.begin(),
+                    gallery_group_followers_.end(), id) ==
+              gallery_group_followers_.end())
+        continue;
+    } else if (id != target_id) {
+      continue;
+    }
     if (wheel) {
       const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
           wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));

@@ -1880,6 +1880,18 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         GalleryAction(std::string(action), std::string(value),
                       main->get_gallery_mode());
       });
+  main->on_gallery_can_drop_file(
+      [](const slint::DataTransfer& data) { return data.has_plain_text(); });
+  main->on_gallery_file_dropped([this](const slint::DataTransfer& data) {
+    const auto text = data.plain_text();
+    if (!text) return;
+    const std::string path = DecodeDroppedPath(std::string(*text));
+    if (path.empty()) return;
+    auto props = FindRemoteSession(ui_->gallery_focus);
+    if (!props) return;
+    transfers_.ProcessSelectedFile(path, props, props->file_label_,
+                                   props->remote_id_);
+  });
   main->on_gallery_swap([this, main](slint::SharedString source,
                                      slint::SharedString target) {
     if (!main->get_gallery_mode()) return true;
@@ -5578,8 +5590,10 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     }
     for (const auto& [_, recent] : recent_connections_)
       if (recent.remote_id == input && !recent.lan.address.empty()) {
+        const auto bound = ui_->gallery.BindPassword(input);
         ui_->main->invoke_request_lan_connection(
-            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), "", false);
+            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)),
+            UiText(bound), !bound.empty());
         return;
       }
     return;
@@ -5597,6 +5611,10 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
 
+  if (const auto bound = ui_->gallery.BindPassword(remote_id); !bound.empty()) {
+    ConnectTo(remote_id, bound.c_str(), true);
+    return;
+  }
   for (const auto& [_, connection] : recent_connections_) {
     if (connection.remote_id == remote_id) {
       ConnectTo(remote_id, connection.password.c_str(),
@@ -6048,6 +6066,7 @@ void GuiApplication::ReleaseControl(bool preserve_local_ui) {
   devices_.StopKeyboardCapturer();
   ReleasePressedInput(preserve_local_ui);
   gallery_group_control_id_.clear();
+  SetGroupFollowers({});
   ui_->wall->set_gallery_group_controlling(false);
   ui_->wall->set_gallery_remote_cursor_shape(
       static_cast<int>(RemoteCursorShape::default_cursor));
@@ -6066,6 +6085,44 @@ void GuiApplication::ReleaseControl(bool preserve_local_ui) {
   controlled_remote_id_.clear();
   start_keyboard_capturer_ = false;
   ui_->releasing_input = false;
+}
+
+void GuiApplication::BeginGalleryControl(const std::string& id, bool group,
+                                         const std::vector<std::string>& followers_in) {
+  auto props = FindRemoteSession(id);
+  if (id != ui_->gallery_focus || !props || !props->peer_ ||
+      props->closing_ ||
+      props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+    return;
+  {
+    std::lock_guard lock(props->gallery_frame_mutex_);
+    if (!props->gallery_rgba_ ||
+        std::chrono::steady_clock::now() - props->gallery_frame_at_ > 5s)
+      return;
+  }
+  ui_->gallery_previous_mouse_control = props->control_mouse_;
+  ui_->gallery_control_id = props->remote_id_;
+  controlled_remote_id_ = props->remote_id_;
+  if (group) {
+    gallery_group_control_id_ = props->remote_id_;
+    // Snapshot the selected followers, excluding the leader itself.
+    std::vector<std::string> followers;
+    followers.reserve(followers_in.size());
+    for (const auto& f : followers_in)
+      if (f != props->remote_id_) followers.push_back(f);
+    SetGroupFollowers(followers);
+  } else {
+    gallery_group_control_id_.clear();
+    SetGroupFollowers({});
+  }
+  ui_->wall->set_gallery_group_controlling(!gallery_group_control_id_.empty());
+  props->control_mouse_ = true;
+  props->enable_mouse_control_ = true;
+  props->clipboard_allowed_ = true;
+  // The gallery window FocusScope owns keyboard input. Native capture stays
+  // off so local toolbar/menu events never leak into this remote session.
+  start_keyboard_capturer_ = false;
+  ui_->wall->set_gallery_controlling(true);
 }
 
 void GuiApplication::ShowGalleryWindow() {
@@ -6263,6 +6320,9 @@ bool GuiApplication::AddGalleryDevice(const std::string& input,
       target_group, ReservedGroupNames(localization_language_index_));
   if (const auto* message = GroupNameErrorMessage(validation)) return error(message);
   updated.Add(id, target_group);
+  // Route B: persist the credential bound to this slot when the user chose to
+  // remember it; clear a stale binding otherwise.
+  updated.SetBindPassword(id, remember_password ? password : std::string{});
   if (!updated.Save(ui_->gallery_path))
     return error("保存失败，请重试");
   ui_->gallery = std::move(updated);
@@ -6627,36 +6687,21 @@ void GuiApplication::GalleryAction(const std::string& action,
   } else if (action == "focus") {
     ReleaseControl();
     ui_->gallery_focus = value;
+    // Default to controlling the focused device; BeginGalleryControl falls
+    // back to read-only preview when the session is not ready yet.
+    BeginGalleryControl(value, false);
   } else if (action == "group-release") {
     // Flush releases to the old group before returning to single-device input.
     ReleasePressedInput();
     gallery_group_control_id_.clear();
+    SetGroupFollowers({});
     ui_->wall->set_gallery_group_controlling(false);
   } else if (action == "control" || action == "group-control") {
     ReleaseControl();
-    auto props = FindRemoteSession(value);
-    if (value != ui_->gallery_focus || !props || !props->peer_ ||
-        props->closing_ ||
-        props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
-      return;
-    {
-      std::lock_guard lock(props->gallery_frame_mutex_);
-      if (!props->gallery_rgba_ ||
-          std::chrono::steady_clock::now() - props->gallery_frame_at_ > 5s)
-        return;
-    }
-    ui_->gallery_previous_mouse_control = props->control_mouse_;
-    ui_->gallery_control_id = props->remote_id_;
-    controlled_remote_id_ = props->remote_id_;
-    if (action == "group-control") gallery_group_control_id_ = props->remote_id_;
-    ui_->wall->set_gallery_group_controlling(!gallery_group_control_id_.empty());
-    props->control_mouse_ = true;
-    props->enable_mouse_control_ = true;
-    props->clipboard_allowed_ = true;
-    // The gallery window FocusScope owns keyboard input. Native capture stays
-    // off so local toolbar/menu events never leak into this remote session.
-    start_keyboard_capturer_ = false;
-    ui_->wall->set_gallery_controlling(true);
+    std::vector<std::string> followers;
+    if (action == "group-control")
+      followers.assign(ui_->gallery.selected.begin(), ui_->gallery.selected.end());
+    BeginGalleryControl(value, action == "group-control", followers);
   } else if (action == "remove") {
     ReleaseControl();
     auto updated = wall;
@@ -7238,6 +7283,14 @@ void GuiApplication::SyncGallery() {
                   remember = recent.remember_password;
                   break;
                 }
+            // Fall back to the credential bound to this wall slot (route B).
+            if (password.empty()) {
+              const auto bound = ui_->gallery.BindPassword(operation.id);
+              if (!bound.empty()) {
+                password = bound;
+                remember = true;
+              }
+            }
           // Join itself determines availability. Background probes must never
           // overwrite the interactive page's single pending presence probe.
           ConnectTo(operation.id, password.c_str(), remember, true, true);

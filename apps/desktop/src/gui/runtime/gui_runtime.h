@@ -14,6 +14,7 @@
 #include <future>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "desktop_automation.h"
 #include "features/clipboard/clipboard_controller.h"
@@ -199,6 +200,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool automation_closing_ = false;
   InputOutcome InjectRemoteMouse(const RemoteAction& action, int display);
   std::string gallery_group_control_id_;
+  // Group-control recipients snapshot (excludes the leader). When non-empty,
+  // group input is dispatched only to these selected followers; an empty set
+  // keeps the legacy broadcast-to-all-online behaviour.
+  std::vector<std::string> gallery_group_followers_;
+  void SetGroupFollowers(const std::vector<std::string>& followers);
   uint64_t pointer_sequence_ = 0;  // UI thread, shared by group-control recipients.
 
   void ResetRemoteServiceStatus(RemoteSession& props);

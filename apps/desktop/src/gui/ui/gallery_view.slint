@@ -149,6 +149,8 @@ export component GalleryView inherits Rectangle {
     callback pointer-input(PointerEventButton, PointerEventKind, length, length);
     callback scroll-input(length, length, length, length);
     callback key-input(string, bool, bool, bool, bool, bool);
+    pure callback can-drop-file(data-transfer) -> bool;
+    callback file-dropped(data-transfer);
     in property <[GalleryTile]> tiles;
     in property <[string]> groups;
     in-out property <int> group-index: 0;
@@ -468,7 +470,9 @@ export component GalleryView inherits Rectangle {
                     if !root.dragging && self.hover-index >= 0 && root.tiles[self.hover-index].id == root.drag-source {
                         let id = root.drag-source;
                         root.cancel-device-drag();
-                        root.action(root.batch && !root.simplified ? "select" : "focus", id);
+                        // Ctrl+left-click toggles selection even outside batch mode.
+                        let want-select = (root.batch && !root.simplified) || event.modifiers.control;
+                        root.action(want-select ? "select" : "focus", id);
                     } else { root.finish-device-drag(); }
                 }
             }
@@ -627,6 +631,16 @@ export component GalleryView inherits Rectangle {
                 if root.focused.has-frame && root.focused.online: Image {
                     width: parent.width; height: parent.height; source: root.focused.frame; image-fit: contain;
                     opacity: root.focused.stale || !root.focused.connected ? 0.4 : 1;
+                }
+                drop-zone := DropArea {
+                    can-drop(event) => {
+                        return root.focused.online && root.can-drop-file(event.data)
+                            ? DragAction.copy : DragAction.none;
+                    }
+                    dropped(event) => {
+                        root.file-dropped(event.data);
+                        return DragAction.copy;
+                    }
                 }
                 video-focus := FocusScope {
                     property <bool> active-control: root.controlling;

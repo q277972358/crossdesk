@@ -42,6 +42,21 @@ struct Workspace {
   StreamSettings stream_settings;
   // Persist dialable endpoints only. Passwords and fingerprints belong to history.
   std::map<std::string, std::string> lan_endpoints;
+  // Route B: per-slot fixed credentials bound to this wall layout. Passwords
+  // sit next to the slot's endpoint; plaintext on disk, same trust level as the
+  // history store. TODO: encrypt at rest before a public release.
+  std::map<std::string, std::string> bind_passwords;
+
+  void SetBindPassword(const std::string &id, const std::string &password) {
+    if (password.empty())
+      bind_passwords.erase(id);
+    else
+      bind_passwords[id] = password;
+  }
+  std::string BindPassword(const std::string &id) const {
+    const auto it = bind_passwords.find(id);
+    return it == bind_passwords.end() ? std::string{} : it->second;
+  }
 
   static std::string NormalizeId(const std::string &input) {
     std::string result;
@@ -338,6 +353,7 @@ struct Workspace {
       // Removing from the wall leaves history's group assignments intact.
       wall_ids_.erase(id);
       lan_endpoints.erase(id);
+      bind_passwords.erase(id);
       std::erase(device_order_, id);
     } else if (MatchesGroup(id, group)) {
       // Removing the last named group leaves an ungrouped wall member.
@@ -387,6 +403,12 @@ struct Workspace {
       }
       if (doc.contains("stream_settings"))
         loaded.stream_settings = StreamSettings::FromJson(doc["stream_settings"]);
+      if (doc.contains("bind_passwords") && doc["bind_passwords"].is_object()) {
+        for (const auto &item : doc["bind_passwords"].items()) {
+          if (item.value().is_string())
+            loaded.bind_passwords[item.key()] = item.value().get<std::string>();
+        }
+      }
       for (const auto &member : doc.at("members")) {
         const auto id = member.at("id").get<std::string>();
         loaded.AddAssignment(id, member.value("group", ""));
@@ -412,6 +434,7 @@ struct Workspace {
       members = std::move(loaded.members);
       groups = std::move(loaded.groups);
       lan_endpoints = std::move(loaded.lan_endpoints);
+      bind_passwords = std::move(loaded.bind_passwords);
       wall_ids_ = std::move(loaded.wall_ids_);
       device_order_ = std::move(loaded.device_order_);
       stream_settings = loaded.stream_settings;
@@ -429,6 +452,9 @@ struct Workspace {
                          {"stream_settings", stream_settings.ToJson()}};
       for (const auto &[id, endpoint] : lan_endpoints)
         if (Contains(id)) doc["lan_endpoints"].push_back(endpoint);
+      for (const auto &[id, password] : bind_passwords)
+        if (Contains(id) && !password.empty())
+          doc["bind_passwords"][id] = password;
       for (const auto &m : members)
         doc["members"].push_back({{"id", m.id}, {"group", m.group}});
       return WriteAtomically(path, doc.dump(2));

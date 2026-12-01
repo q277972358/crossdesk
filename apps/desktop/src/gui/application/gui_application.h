@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <remote_action.h>
 
@@ -101,6 +102,12 @@ private:
   bool DeleteGroup(const std::string& name);
   void ReleasePressedInput(bool preserve_local_ui = false);
   void ReleaseControl(bool preserve_local_ui = false);
+  // Enters control for the focused gallery device. Does nothing when the
+  // session is not ready, leaving the wall in read-only preview as a fallback.
+  // In group mode, followers is the selected set (excluding the leader) that
+  // receives mirrored input; empty keeps broadcast-to-all behaviour.
+  void BeginGalleryControl(const std::string& id, bool group,
+                           const std::vector<std::string>& followers = {});
   void SyncAudioPlayback();
   void SaveGalleryWindowState();
   void SyncAnnouncements();

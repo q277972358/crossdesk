@@ -486,6 +486,8 @@ export component MainWindow inherits Window {
     callback open-gallery();
     callback toggle-gallery-fullscreen();
     callback gallery-action(string, string);
+    pure callback gallery-can-drop-file(data-transfer) -> bool;
+    callback gallery-file-dropped(data-transfer);
     callback gallery-swap(string, string) -> bool;
     callback gallery-add-ip(string, string, string, bool) -> bool;
     callback gallery-add-device(string, string, string, bool) -> bool;
@@ -2237,6 +2239,8 @@ export component MainWindow inherits Window {
             pointer-input(button, kind, x, y) => { root.gallery-pointer(button, kind, x, y); }
             scroll-input(dx, dy, x, y) => { root.gallery-scroll(dx, dy, x, y); }
             key-input(text, pressed, ctrl, alt, shift, meta) => { root.gallery-key(text, pressed, ctrl, alt, shift, meta); }
+            can-drop-file(event) => { return root.gallery-can-drop-file(event); }
+            file-dropped(event) => { root.gallery-file-dropped(event); }
             tiles: root.gallery-tiles; groups: root.gallery-groups;
             group-index <=> root.gallery-group-index;
             rename-group-requested(name) => { root.open-rename-group(name); }
