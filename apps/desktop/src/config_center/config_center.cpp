@@ -849,8 +849,11 @@ ConfigCenter::VIDEO_ENCODE_FORMAT ConfigCenter::GetVideoEncodeFormat() const {
 }
 
 MiniRtcVideoCodec ConfigCenter::GetPreferredVideoCodec() const {
+  // Prefer H.264 for compatibility: on Windows H.265 has no software fallback
+  // in MiniRTC, so a GPU whose NVDEC/D3D11 HEVC path fails leaves the session
+  // with no usable decoder. H.264 falls back to the OpenH264 software decoder.
   return video_encode_format_ == VIDEO_ENCODE_FORMAT::AV1 ? MiniRtcVideoCodec::AV1
-                                                         : MiniRtcVideoCodec::H265;
+                                                         : MiniRtcVideoCodec::H264;
 }
 
 ConfigCenter::TURN_MODE ConfigCenter::GetTurnMode() const {
