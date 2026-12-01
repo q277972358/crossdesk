@@ -309,6 +309,19 @@ export component GalleryView inherits Rectangle {
                 min-width: 0px; overflow: elide; font-size: 11px; color: #858c96; vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; min-width: 0px; }
+            GalleryToolbarButton {
+                horizontal-padding: root.toolbar-button-padding;
+                primary: true;
+                enabled: root.count > 0;
+                text: GalleryStrings.texts[175];
+                clicked => { root.action("group-control-all", ""); }
+            }
+            GalleryToolbarButton {
+                horizontal-padding: root.toolbar-button-padding;
+                enabled: root.controlling || root.group-controlling;
+                text: GalleryStrings.texts[177];
+                clicked => { root.action("release", ""); }
+            }
             add-menu := GalleryMenuButton {
                 horizontal-padding: root.toolbar-button-padding;
                 width: self.preferred-button-width;
@@ -649,7 +662,10 @@ export component GalleryView inherits Rectangle {
                     focus-on-click: true;
                     focus-lost => { if root.controlling { root.action("release", ""); } }
                     key-pressed(event) => {
-                        if root.controlling && !root.input-suspended {
+                        if event.text == Key.Escape && !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                            // Bare Esc leaves the enlarged preview and returns to the grid.
+                            root.action("focus", "");
+                        } else if root.controlling && !root.input-suspended {
                             if event.text == Key.Escape && event.modifiers.shift && (event.modifiers.control || event.modifiers.meta) {
                                 root.action("release", "");
                             } else { root.key-input(event.text, true, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta); }

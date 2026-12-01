@@ -4172,7 +4172,9 @@ void GuiApplication::SyncStreamKeyboardFocus() {
 #if defined(__APPLE__)
     if (!IsGalleryWindowActive()) ReleaseControl();
 #elif defined(_WIN32)
-    if (GetForegroundWindow() != ui_->wall->window().win32_hwnd()) ReleaseControl();
+    // Keep wall control resident: clicking a local window and returning to the
+    // wall must not revoke control or ask for takeover again. Disconnect, close
+    // and offline releases still happen in their own handlers below.
 #elif defined(__OHOS__)
     if (!IsHarmonyWindowActive(ui_->wall->window())) ReleaseControl();
 #endif
@@ -6702,6 +6704,29 @@ void GuiApplication::GalleryAction(const std::string& action,
     if (action == "group-control")
       followers.assign(ui_->gallery.selected.begin(), ui_->gallery.selected.end());
     BeginGalleryControl(value, action == "group-control", followers);
+  } else if (action == "group-control-all") {
+    // Control every connected device in one shot, ignoring the current
+    // selection. Leader is the focused device when online, else the first.
+    ReleaseControl();
+    std::vector<std::string> online;
+    {
+      std::shared_lock lock(remote_sessions_mutex_);
+      for (const auto& [id, session] : remote_sessions_) {
+        if (session && !session->closing_ &&
+            session->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+          online.push_back(id);
+      }
+    }
+    if (online.empty()) return;
+    std::string leader;
+    if (std::find(online.begin(), online.end(), ui_->gallery_focus) != online.end())
+      leader = ui_->gallery_focus;
+    else
+      leader = online.front();
+    std::vector<std::string> followers;
+    for (const auto& id : online)
+      if (id != leader) followers.push_back(id);
+    BeginGalleryControl(leader, true, followers);
   } else if (action == "remove") {
     ReleaseControl();
     auto updated = wall;
